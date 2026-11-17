@@ -63,6 +63,8 @@
 
   <button id="langPill" class="lang-pill" type="button" title="話される言語 → 翻訳先（クリックで変更）"><svg><use href="#i-globe"/></svg><span class="lp-src">EN</span><span class="lp-arrow">→</span><span class="lp-dst">JA</span></button>
 
+  <button id="purposePill" class="lang-pill purpose-pill" type="button" title="用途：講演・発表の要約／会議の議事録（クリックで変更）"><span class="pp-text">講演</span></button>
+
   <button id="btnNext" class="tbtn" type="button" title="今の発表の記録を閉じて，次の発表の記録を始めます（認識は止めません）">
     <svg><use href="#i-next"/></svg><span class="lbl">次の発表へ</span>
   </button>
@@ -147,6 +149,15 @@
       <button class="icon-btn" value="close" aria-label="閉じる"><svg><use href="#i-close"/></svg></button>
     </header>
     <div class="dlg-body">
+      <section class="set" id="setPurpose">
+        <h3>用途</h3>
+        <div class="seg big" role="radiogroup" aria-label="用途">
+          <label><input type="radio" name="purpose" value="talk"><span>講演・発表<small>何の話かを追いかける要約と質問案</small></span></label>
+          <label><input type="radio" name="purpose" value="meeting"><span>会議<small>決定事項・宿題・未決事項つきの議事録</small></span></label>
+        </div>
+        <p class="hint">「会議」では，1 回の会議を 1 つの記録にまとめ（議題ごとに記録を分けません），停止したときに議事録を仕上げます．日本語の会議なら，話される言語を「日本語」，翻訳先を「翻訳しない」にします．</p>
+      </section>
+
       <section class="set">
         <h3>音声入力</h3>
         <div class="cards two">
@@ -160,6 +171,8 @@
             <span class="co-main"><b>タブ・画面の音声</b><small>Meet・Zoom（ブラウザ版）など．開始時に共有するタブを選び，「タブの音声も共有」をオンに</small></span>
           </label>
         </div>
+        <label class="check"><input type="checkbox" id="chkTabMic"><span>タブの音声に，自分のマイクも合わせて認識する（Web 会議で自分の発言も記録する）</span></label>
+        <p class="hint">Web 会議では，相手の声は会議のタブから，自分の声はマイクから取ります．スピーカーから出た相手の声をマイクが拾うと認識が乱れるので，イヤホン・ヘッドホンを使ってください．</p>
       </section>
 
       <section class="set">
@@ -198,6 +211,7 @@
         <h3>補助プログラム（Claude・ローカル LLM・フォルダ保存）</h3>
         <div class="helper-row">
           <span class="helper-state" id="helperState"><span class="dot"></span><span class="hs-text">確認していません</span></span>
+          <button type="button" class="tbtn" id="btnHelperStart" title="この Mac に入れてある補助プログラムを起動します（tools/install_helper.sh で入れた場合）"><svg><use href="#i-play"/></svg>起動する</button>
           <button type="button" class="tbtn" id="btnHelper"><svg><use href="#i-plug"/></svg>接続を確認</button>
           <a class="link" href="guide.html#helper" target="_blank" rel="noopener">準備のしかた</a>
         </div>
@@ -291,6 +305,13 @@
       <div id="sSpeaker" class="speaker"></div>
     </header>
     <nav id="toc" aria-label="要約の項目"></nav>
+    <div id="minutesTools" hidden>
+      <button type="button" class="tbtn small" id="btnCopyMin" title="議事録（書き起こしを除く）を Markdown でクリップボードに写します">議事録をコピー</button>
+      <button type="button" class="tbtn small ghost" id="btnSaveMin" title="議事録と書き起こしを Markdown のファイルで保存します">ファイルで保存</button>
+    </div>
+    <section class="sec lead" id="secDecisions"><h2>決定事項</h2><ul id="sDecisions" class="points"></ul></section>
+    <section class="sec lead" id="secActions"><h2>宿題（担当・期限）</h2><ul id="sActions" class="points actions"></ul></section>
+    <section class="sec" id="secOpen"><h2>未決事項・持ち越し</h2><ul id="sOpen" class="points"></ul></section>
     <section class="sec lead" id="secHow"><h2>どのように説明しているか</h2><p id="sHow"></p></section>
     <section class="sec lead" id="secOverall"><h2>全体要約</h2><p id="sOverall"></p></section>
     <section class="sec" id="secQuestions"><h2>質問するなら</h2><ul id="sQuestions" class="points"></ul></section>

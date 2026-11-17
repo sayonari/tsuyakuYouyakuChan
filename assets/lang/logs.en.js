@@ -73,4 +73,14 @@ I18N.add({
   '配色：自動': 'Theme: Auto',
   '配色：ライト': 'Theme: Light',
   '配色：ダーク': 'Theme: Dark',
+  // ---- 用途（講演・発表／会議）と議事録
+  "決定事項": "Decisions",
+  "宿題（担当・期限）": "Action items (owner, due)",
+  "未決事項・持ち越し": "Open issues",
+  "：": ": ",
+  "会議の概要": "Meeting overview",
+  "議事": "Agenda",
+  "主な意見・論点": "Main views and issues",
+  "確認しておきたい点": "Points to confirm before closing",
+  "（期限：{d}）": " (due: {d})",
 });

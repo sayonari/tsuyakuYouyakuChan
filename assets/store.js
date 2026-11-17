@@ -93,7 +93,7 @@
     return {
       id: d.id, title: talkTitle(d), kind: s.kind || '', speaker: s.speaker || '',
       event: meta.event || '', group: meta.group || '',
-      startedAt: d.startedAt, updatedAt: d.updatedAt,
+      purpose: d.purpose || '', startedAt: d.startedAt, updatedAt: d.updatedAt,
       duration: last ? (last.tEnd || last.t || 0) : 0,
       lines: lines.length, overall: s.overall || '',
     };
@@ -211,8 +211,45 @@
     return h ? `${h}:${pad(m)}:${pad(ss)}` : `${pad(m)}:${pad(ss)}`;
   }
 
+  // 会議の記録（purpose === 'meeting'）の議事録．server.py の minutes_markdown と同じ並び．
+  // withTranscript=false なら書き起こしを付けない（貼り付け用）
+  function minutesMarkdown(data, withTranscript = true) {
+    const s = data.summary || {}, meta = data.meta || {}, lines = data.lines || [];
+    const v = (x) => (x == null ? '' : x);
+    const L = [`# ${talkTitle(data) || '会議の記録'}`, ''];
+    if (data.startedAt) {
+      const d = new Date(data.startedAt);
+      const l = lines[lines.length - 1];
+      L.push(`- 日時：${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}` + (l ? `（${fmtMs(l.tEnd || l.t)}）` : ''));
+    }
+    if (meta.event) L.push('- 分類：' + [meta.event, meta.group].filter(Boolean).join(' › '));
+    if (s.kind) L.push(`- 種類：${s.kind}`);
+    if (s.speaker) L.push(`- 参加者：${s.speaker}`);
+    L.push(`- 記録ID：${v(data.id)}`);
+    if (s.overall) L.push('', '## 概要', '', s.overall);
+    if (s.decisions && s.decisions.length) L.push('', '## 決定事項', '', ...s.decisions.map((p) => `- ${p}`));
+    if (s.actions && s.actions.length) {
+      L.push('', '## 宿題（担当・期限）', '', '| 担当 | 内容 | 期限 |', '|---|---|---|', ...s.actions.map((a) => `| ${v(a.who)} | ${v(a.what)} | ${v(a.due)} |`));
+    }
+    if (s.open && s.open.length) L.push('', '## 未決事項・持ち越し', '', ...s.open.map((p) => `- ${p}`));
+    if (s.flow && s.flow.length) {
+      L.push('', '## 議事');
+      s.flow.forEach((f) => L.push('', `### ${v(f.h)}（${v(f.t)}〜）`, '', v(f.s)));
+    }
+    if (s.points && s.points.length) L.push('', '## 主な意見・論点', '', ...s.points.map((p) => `- ${p}`));
+    if (s.terms && s.terms.length) {
+      L.push('', '## 用語', '', '| 用語 | 訳語・正式名称 | 説明 |', '|---|---|---|', ...s.terms.map((t) => `| ${v(t.en)} | ${v(t.ja)} | ${v(t.note)} |`));
+    }
+    if (withTranscript) {
+      L.push('', '## 書き起こし', '');
+      for (const l of lines) { L.push(`**[${fmtMs(l.t)}]** ${l.ja || v(l.en)}`); if (l.ja) L.push(`> ${v(l.en)}`); L.push(''); }
+    }
+    return L.join('\n');
+  }
+
   // server.py の to_markdown の移植
   function toMarkdown(data) {
+    if (data.purpose === 'meeting') return minutesMarkdown(data);
     const s = data.summary || {}, meta = data.meta || {};
     const v = (x) => (x == null ? '' : x);
     let L = [`# ${talkTitle(data) || '英語講演・会議の記録'}`, '', `- 記録ID：${v(data.id)}`];
@@ -288,6 +325,6 @@
     return { ok: true, added, updated, skipped };
   }
 
-  const store = { mode: 'browser', api: null, connect, save, list, get, search, setMeta, remove, reveal, toMarkdown, download, exportAll, importAll, saveOnUnload };
+  const store = { mode: 'browser', api: null, connect, save, list, get, search, setMeta, remove, reveal, toMarkdown, minutesMarkdown, download, exportAll, importAll, saveOnUnload };
   window.DtysStore = store;
 })();

@@ -68,8 +68,15 @@ PROMPT = json.loads((ROOT / 'assets' / 'prompt.json').read_text(encoding='utf-8'
 SCHEMA = PROMPT['schema']
 
 
+def spec_for(req):
+    """用途ごとの指示文とスキーマ：'meeting'（会議の議事録）｜それ以外（講演・発表の要約）"""
+    if req.get('purpose') == 'meeting' and PROMPT.get('meeting'):
+        return PROMPT['meeting']
+    return PROMPT
+
+
 def system_for(req):
-    return PROMPT['system'].replace('{LANG}', str(req.get('langName') or '英語')).replace('{OUT}', str(req.get('outName') or '日本語'))
+    return spec_for(req)['system'].replace('{LANG}', str(req.get('langName') or '英語')).replace('{OUT}', str(req.get('outName') or '日本語'))
 
 
 _lock = threading.Lock()          # 要約は 1 本ずつ
@@ -87,7 +94,9 @@ def build_prompt(req):
         hint.append(f"発表時間の目安：1 件あたりおよそ {req.get('talkMin')} 分（質疑を含む）")
     if req.get('noSplitBefore'):
         hint.append(f"{req.get('noSplitBefore')} までは同じ発表であると利用者が確認済み（それ以前を split.t にしない）")
-    if req.get('noSplit'):
+    if req.get('purpose') == 'meeting':
+        hint = []                     # 会議は 1 回を 1 つの記録にする（議題ごとに記録を分けない）
+    elif req.get('noSplit'):
         hint.append('今回は切り替わりを調べない（split.t は必ず空文字）')
     hint_txt = ('# 発表の切り替わりの判定\n' + '\n'.join(hint) + '\n\n') if hint else ''
     return (
@@ -209,7 +218,7 @@ def run_ollama(req, model):
     ensure_ollama()
     _ollama_last = time.time()
     body = {
-        'model': model, 'stream': False, 'format': SCHEMA, 'keep_alive': OLLAMA_KEEP,
+        'model': model, 'stream': False, 'format': spec_for(req)['schema'], 'keep_alive': OLLAMA_KEEP,
         'messages': [{'role': 'system', 'content': system_for(req)}, {'role': 'user', 'content': build_prompt(req)}],
         'options': {'num_ctx': 16384, 'temperature': 0.2},
     }
@@ -317,7 +326,53 @@ def talk_title(data):
     return meta.get('title') or (data.get('summary') or {}).get('title') or ''
 
 
+def minutes_markdown(data):
+    """会議の記録（purpose == 'meeting'）を議事録の形で書く．assets/store.js の minutesMarkdown と同じ並び"""
+    s = data.get('summary') or {}
+    meta = data.get('meta') or {}
+    lines = data.get('lines') or []
+    L = [f"# {talk_title(data) or '会議の記録'}", '']
+    if data.get('startedAt'):
+        L.append('- 日時：' + time.strftime('%Y-%m-%d %H:%M', time.localtime(data['startedAt'] / 1000))
+                 + ('（' + fmt_ms(lines[-1].get('tEnd') or lines[-1].get('t')) + '）' if lines else ''))
+    if meta.get('event'):
+        L.append(f"- 分類：{' › '.join(x for x in (meta.get('event'), meta.get('group')) if x)}")
+    if s.get('kind'):
+        L.append(f"- 種類：{s['kind']}")
+    if s.get('speaker'):
+        L.append(f"- 参加者：{s['speaker']}")
+    L.append(f"- 記録ID：{data.get('id', '')}")
+    if s.get('overall'):
+        L += ['', '## 概要', '', s['overall']]
+    if s.get('decisions'):
+        L += ['', '## 決定事項', ''] + [f'- {p}' for p in s['decisions']]
+    if s.get('actions'):
+        L += ['', '## 宿題（担当・期限）', '', '| 担当 | 内容 | 期限 |', '|---|---|---|'] + \
+             [f"| {a.get('who', '')} | {a.get('what', '')} | {a.get('due', '')} |" for a in s['actions']]
+    if s.get('open'):
+        L += ['', '## 未決事項・持ち越し', ''] + [f'- {p}' for p in s['open']]
+    if s.get('flow'):
+        L += ['', '## 議事', '']
+        for f in s['flow']:
+            L += [f"### {f.get('h', '')}（{f.get('t', '')}〜）", '', f.get('s', ''), '']
+        L.pop()
+    if s.get('points'):
+        L += ['', '## 主な意見・論点', ''] + [f'- {p}' for p in s['points']]
+    if s.get('terms'):
+        L += ['', '## 用語', '', '| 用語 | 訳語・正式名称 | 説明 |', '|---|---|---|'] + \
+             [f"| {t.get('en', '')} | {t.get('ja', '')} | {t.get('note', '')} |" for t in s['terms']]
+    L += ['', '## 書き起こし', '']
+    for l in lines:
+        L.append(f"**[{fmt_ms(l.get('t'))}]** {l.get('ja') or l.get('en', '')}")
+        if l.get('ja'):
+            L.append(f"> {l.get('en', '')}")
+        L.append('')
+    return '\n'.join(L)
+
+
 def to_markdown(data):
+    if data.get('purpose') == 'meeting':
+        return minutes_markdown(data)
     s = data.get('summary') or {}
     meta = data.get('meta') or {}
     L = [f"# {talk_title(data) or '英語講演・会議の記録'}", '', f"- 記録ID：{data.get('id', '')}"]

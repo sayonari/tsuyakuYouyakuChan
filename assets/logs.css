@@ -187,3 +187,5 @@ body { -webkit-font-smoothing: antialiased; }
 .btn:hover { background: var(--surface3); border-color: var(--line); }
 .btn.danger { color: var(--err); }
 .btn.danger:hover { background: color-mix(in srgb, var(--err) 12%, var(--surface2)); }
+
+.points .due { margin-left: .5em; font-size: .9em; color: var(--muted); }

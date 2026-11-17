@@ -202,20 +202,27 @@
 
     // 要約
     const sec = (name, ...body) => w.append(h('section', { class: 'sec' }, h('h2', { text: name }), body));
-    if (sm.overall) sec(I18N.t('全体要約'), h('p', { text: sm.overall }));
+    const meeting = d.purpose === 'meeting';
+    if (sm.overall) sec(I18N.t(meeting ? '会議の概要' : '全体要約'), h('p', { text: sm.overall }));
+    if (sm.decisions && sm.decisions.length) sec(I18N.t('決定事項'), h('ul', { class: 'points' }, sm.decisions.map((p) => h('li', { text: p }))));
+    if (sm.actions && sm.actions.length) {
+      sec(I18N.t('宿題（担当・期限）'), h('ul', { class: 'points' }, sm.actions.map((a) => h('li', {},
+        a.who ? h('b', { text: a.who + I18N.t('：') }) : null, a.what || '', a.due ? h('span', { class: 'due', text: I18N.t('（期限：{d}）', { d: a.due }) }) : null))));
+    }
+    if (sm.open && sm.open.length) sec(I18N.t('未決事項・持ち越し'), h('ul', { class: 'points' }, sm.open.map((p) => h('li', { text: p }))));
     if (sm.how) sec(I18N.t('どのように説明しているか'), h('p', { text: sm.how }));
     if (sm.flow && sm.flow.length) {
-      sec(I18N.t('流れ'), h('ol', { class: 'flow', style: 'list-style:none;padding:0;margin:0' }, sm.flow.map((f) => h('li', {},
+      sec(I18N.t(meeting ? '議事' : '流れ'), h('ol', { class: 'flow', style: 'list-style:none;padding:0;margin:0' }, sm.flow.map((f) => h('li', {},
         timeLink(f.t, parseT(f.t)),
         h('div', {}, h('div', { class: 'h', text: f.h || '' }), f.s ? h('div', { class: 's', text: f.s }) : null)))));
     }
-    if (sm.points && sm.points.length) sec(I18N.t('要点'), h('ul', { class: 'points' }, sm.points.map((p) => h('li', { text: p }))));
+    if (sm.points && sm.points.length) sec(I18N.t(meeting ? '主な意見・論点' : '要点'), h('ul', { class: 'points' }, sm.points.map((p) => h('li', { text: p }))));
     if (sm.terms && sm.terms.length) {
       sec(I18N.t('用語'), h('ul', { class: 'terms' }, sm.terms.map((t) => h('li', {},
         h('div', {}, h('span', { class: 'ja', text: t.ja || t.en || '' }), t.ja && t.en ? h('span', { class: 'en', text: t.en }) : null),
         t.note ? h('div', { class: 'note', text: t.note }) : null))));
     }
-    if (sm.questions && sm.questions.length) sec(I18N.t('質問するなら'), h('ul', { class: 'qs' }, sm.questions.map((p) => h('li', { text: p }))));
+    if (sm.questions && sm.questions.length) sec(I18N.t(meeting ? '確認しておきたい点' : '質問するなら'), h('ul', { class: 'qs' }, sm.questions.map((p) => h('li', { text: p }))));
     if (d.nowLog && d.nowLog.length) {
       w.append(h('section', { class: 'sec' }, h('details', { class: 'now' },
         h('summary', { text: I18N.t('その時々の話題（{n}件）', { n: d.nowLog.length }) }),

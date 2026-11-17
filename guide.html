@@ -14,7 +14,7 @@
 <header class="top">
   <a class="brand" href="index.html"><span class="mark"><svg viewBox="0 0 32 32"><path d="M6 16h2.4M10.8 11v10M15.6 7.5v17M20.4 11.5v9M25.2 14v4" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"/></svg></span>学会通訳要約ちゃん</a>
   <nav>
-    <a href="#movies">動画</a><a href="#start">はじめかた</a><a href="#screen">画面の見方</a><a href="#conf">学会で</a><a href="#online">Zoom・Meet</a><a href="#helper">補助プログラム</a><a href="#faq">よくある質問</a><a class="lang" href="guide-en.html" hreflang="en" lang="en">English</a>
+    <a href="#movies">動画</a><a href="#start">はじめかた</a><a href="#screen">画面の見方</a><a href="#conf">学会で</a><a href="#online">Zoom・Meet</a><a href="#meeting">議事録</a><a href="#helper">補助プログラム</a><a href="#faq">よくある質問</a><a class="lang" href="guide-en.html" hreflang="en" lang="en">English</a>
     <a class="open" href="index.html">アプリを開く</a>
   </nav>
 </header>
@@ -46,6 +46,7 @@
     <div class="feat"><h3>要約</h3><p>数十秒ごとに，いま話されていること・何の発表か・どう説明しているか・流れ・要点・用語・質問の候補をまとめ直します．</p></div>
     <div class="feat"><h3>学会向けの記録</h3><p>発表ごとに記録を分け，「学会 › セッション」で整理して保存します．「次の発表へ」で認識を止めずに切り替えられます．</p></div>
     <div class="feat"><h3>Zoom・Meet</h3><p>ブラウザのタブや画面の音声も認識できます．常に手前に出る「小窓」に，最新の訳と「いまの話題」を出せます．</p></div>
+    <div class="feat"><h3>会議の議事録</h3><p>用途を「会議」にすると，決定事項・宿題（担当と期限）・未決事項・議事をまとめた議事録を作ります．Web 会議では，相手の声（タブ）と自分の声（マイク）を一緒に認識できます．</p></div>
     <div class="feat"><h3>ログ</h3><p>これまでの記録を一覧・全文検索し，要約と書き起こしを読み返せます．Markdown と JSON で書き出せます．</p></div>
   </div>
 </section>
@@ -85,6 +86,7 @@
   <figure class="shot narrow"><img src="assets/img/settings.jpg" alt="設定画面" loading="lazy"></figure>
   <figure class="shot narrow"><img src="assets/img/settings-split.jpg" alt="設定画面：発表の切り替わり，要約の更新間隔" loading="lazy"><figcaption>設定の下のほう：発表の切り替わり，要約の更新間隔</figcaption></figure>
   <dl class="parts">
+    <dt>用途</dt><dd>「講演・発表」は，何の話かを追いかける要約と質問の候補を作ります．「会議」は，決定事項・宿題・未決事項つきの議事録を作ります（<a href="#meeting">会議の議事録を作る</a>）．</dd>
     <dt>音声入力</dt><dd>「マイク」は会場の講演をパソコンのマイクで聞くとき．「タブ・画面の音声」は Meet・Zoom（ブラウザ版）などのとき．</dd>
     <dt>言語</dt><dd>話される言語と翻訳先を選びます．日本語の発表で要約だけ欲しいときは，話される言語を「日本語」，翻訳先を「翻訳しない」にします．</dd>
     <dt>音声認識</dt><dd>「端末内」は音声をパソコンの外に出しません（オフラインでも動きます）．「クラウド」は Google のサーバで認識します．</dd>
@@ -117,6 +119,26 @@
   <p class="note">Zoom はブラウザ版で参加すると，同じ手順で使えます．</p>
 </section>
 
+<section id="meeting">
+  <h2>会議の議事録を作る</h2>
+  <p>設定の先頭にある「用途」を <b>「会議」</b> にすると，要約が議事録の形に変わります．上のバーの「講演／会議」の表示を押しても切り替えられます．</p>
+  <figure class="shot"><img src="assets/img/meeting.jpg" alt="会議モードの画面：左に書き起こし，右に決定事項・宿題・未決事項" loading="lazy"><figcaption>会議モード：右側に決定事項，宿題（担当・期限），未決事項が並びます（架空の会議の例）</figcaption></figure>
+  <ul class="checks">
+    <li><b>議事録の項目</b>：決定事項，宿題（担当・期限），未決事項・持ち越し，会議の概要，確認しておきたい点，議事（議題ごと），主な意見・論点，用語．</li>
+    <li><b>1 回の会議を 1 つの記録に</b>：議題が変わっても記録は分けません．「停止」を押すと，最後に話された分まで取り込んで議事録を仕上げます．</li>
+    <li><b>持ち出し</b>：「議事録をコピー」で Markdown をクリップボードへ（書き起こしは含みません）．「ファイルで保存」は書き起こしつきの Markdown です．ログ画面でも議事録の形で読み返せます．</li>
+  </ul>
+  <h3>Web 会議（Meet・Zoom・Teams のブラウザ版）で使う</h3>
+  <ol class="steps">
+    <li>設定の「音声入力」で「タブ・画面の音声」を選び，その下の <b>「タブの音声に，自分のマイクも合わせて認識する」</b> にチェックを入れます．相手の声は会議のタブから，自分の声はマイクから取ります．</li>
+    <li>日本語の会議なら，「言語」を 話される言語「日本語」・翻訳先「翻訳しない」にします．</li>
+    <li>「開始」を押し，会議のタブを選んで「タブの音声も共有する」をオンにします．マイクの使用を聞かれたら許可します．</li>
+    <li>会議が終わったら「停止」を押します．少し待つと議事録が仕上がります．</li>
+  </ol>
+  <p class="note">イヤホン・ヘッドホンを使ってください．スピーカーから出た相手の声をマイクが拾うと，同じ声が二重に入って認識が乱れます．対面の会議は，音声入力を「マイク」にするだけで使えます．</p>
+  <p class="note">話している人の区別は付きません．担当者の名前は，呼びかけや名乗りから分かる範囲で入ります．決定事項と宿題は，会議の終わりに画面で確かめてから配ってください．議事録の質は要約エンジンで変わります（Claude がおすすめ．Chrome 内蔵の Gemini Nano では簡素になります）．</p>
+</section>
+
 <section id="logs">
   <h2>ログ（記録の一覧と検索）</h2>
   <figure class="shot"><img src="assets/img/logs.jpg" alt="ログ画面" loading="lazy"></figure>
@@ -136,9 +158,17 @@
   <ol class="steps">
     <li><a href="https://github.com/sayonari/tsuyakuYouyakuChan">GitHub</a> から一式を取得します（「Code」→「Download ZIP」，または <code>git clone https://github.com/sayonari/tsuyakuYouyakuChan.git</code>）．</li>
     <li>Python 3 が必要です（Mac には入っています）．Claude で要約するなら <a href="https://claude.com/claude-code">Claude Code</a> をインストールしてログイン，ローカル LLM を使うなら <a href="https://ollama.com/">Ollama</a> とモデル（例：<code>ollama pull qwen3:8b</code>）を入れます．</li>
-    <li>取得したフォルダで <code>python3 server.py</code> を実行します（Mac は <code>start.command</code> をダブルクリックでも可）．</li>
+    <li>取得したフォルダで <code>python3 server.py</code> を実行します（Mac は <code>start.command</code> をダブルクリックでも可．ブラウザから起動する方法は下の「ブラウザから起動する」）．</li>
     <li>アプリの「設定」→「補助プログラム」→ <b>「接続を確認」</b>．Chrome から「ローカル ネットワーク上のデバイスへのアクセス」の確認が出たら許可してください．</li>
   </ol>
+  <h3>ブラウザから起動する（Mac）</h3>
+  <p>毎回ターミナルや <code>start.command</code> を開かなくても，アプリの画面から補助プログラムを起動できるようにできます．</p>
+  <ol class="steps">
+    <li>取得したフォルダで，一度だけ <code>./tools/install_helper.sh</code> を実行します．起動用の小さなアプリ（<code>~/Applications/TsuyakuYouyakuChan Helper.app</code>）が入ります．</li>
+    <li>以後は，アプリの「設定」→「補助プログラム」→ <b>「起動する」</b> を押します．Chrome が「開きますか？」と聞いたら「開く」を押します（「常に許可」にチェックすると次から聞かれません）．</li>
+    <li>補助プログラムを使っていたのに動いていないときは，画面を開いたときのお知らせにも「起動する」が出ます．</li>
+  </ol>
+  <p class="note">起動した補助プログラムは，ログアウトか再起動まで動き続けます．フォルダを移動したら <code>./tools/install_helper.sh</code> をもう一度実行してください．外すときは <code>./tools/install_helper.sh --uninstall</code>．ログインのたびに自動で起動したい場合は <code>--autostart</code> を付けます．</p>
   <p class="note">補助プログラムは，このパソコンの中（127.0.0.1）だけで待ち受けます．このアプリ以外のサイトからの要約・保存・削除の呼び出しは断ります．</p>
 </section>
 

@@ -512,3 +512,14 @@ html[lang="en"] .flow li.latest .h::after { content: "Latest"; }
 html[lang="en"] #right:not(:has(.sec:not(.empty))):not(:has(#sTitle:not(:empty)))::before {
   content: "When the talk starts, the summary appears here.\A Type of talk, how it is explained, overview, questions to ask, flow, key points and terms are updated automatically.";
 }
+
+/* ---- 用途（講演・発表／会議）と議事録 */
+.purpose-pill { font-family: var(--font-ui); letter-spacing: 0; }
+body[data-purpose="meeting"] .purpose-pill { border-color: var(--accent); color: var(--accent); }
+.check { display: flex; align-items: flex-start; gap: 8px; margin: 12px 0 0; font-size: 13.5px; cursor: pointer; }
+.check input { margin-top: 3px; accent-color: var(--accent); }
+#minutesTools { display: flex; flex-wrap: wrap; gap: 8px; padding: 12px 0 2px; }
+#minutesTools[hidden] { display: none; }
+.sec.lead .points { font-size: 1.08em; line-height: 1.7; color: var(--fg); }
+.actions .who { font-weight: 700; }
+.actions .due { margin-left: .5em; font-size: .88em; color: var(--muted); white-space: nowrap; }

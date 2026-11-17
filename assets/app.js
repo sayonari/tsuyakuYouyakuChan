@@ -47,6 +47,8 @@
     srcLang: 'en-US', dstLang: 'ja',
     show: 'both', font: 17, sumFont: 16, pipFont: 20, pipW: 560, pipH: 320,
     lastEvent: '', lastGroup: '', helper: false,
+    purpose: 'talk',                  // 用途：'talk'（講演・発表の要約）｜'meeting'（会議の議事録）
+    tabMic: false,                    // タブの音声に自分のマイクも合わせて認識する（Web 会議）
     autoSplit: 'auto', talkMin: 0,    // 発表の切り替わり：'auto'（確認を出して自動で分ける）｜'ask'（確認してから）｜'off'
   }, loadJSON(LS_SET));
   // 画面の配分を「要約を主・書き起こしを従」に変えた（2026-11-12）．以前の既定の文字の大きさを一度だけ新しい既定に直す
@@ -67,6 +69,7 @@
       startedAt: Date.now(), updatedAt: Date.now(), lines: [], summary: null, nowLog: [], chars: 0,
       drops: [],    // 診断用：途中結果より確定がずっと短かった記録 { t, interim, final }
       lang: { src: settings.srcLang, dst: settings.dstLang },
+      purpose: settings.purpose === 'meeting' ? 'meeting' : 'talk',
       meta: { event: settings.lastEvent || '', group: settings.lastGroup || '', title: '', editedAt: 0 },
     };
   }
@@ -77,6 +80,9 @@
     S.meta = Object.assign({ event: '', group: '', title: '', editedAt: 0 }, last.meta || {});
     restored = true;
   }
+
+  /** この記録は会議（議事録）か．用途の無い以前の記録は講演・発表として扱う */
+  const isMeeting = (sess = S) => sess.purpose === 'meeting';
 
   const fmt = (ms) => {
     const s = Math.max(0, Math.floor(ms / 1000)), h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60, ss = s % 60;
@@ -315,7 +321,7 @@
 
   // ---------------------------------------------------------------- 音声入力・認識
   const mic = new JimakuMic();
-  let rec = null;
+  let rec = null, mixing = false;                // mixing：タブの音声にマイクを合わせて認識している
   mic.addEventListener('level', (e) => {
     const n = Math.round(Math.max(0, Math.min(1, (e.detail.smooth + 66) / 54)) * meterBars.length);
     meterBars.forEach((b, i) => b.classList.toggle('on', i < n));
@@ -334,9 +340,25 @@
     if (sel.selectedIndex < 0) sel.value = '';
     renderInputLabel();
   }
+  // タブの音声にマイクを合わせている間，認識に渡す音（ミックス後 ⇄ 生）が切り替わったら認識を作り直す
+  mic.addEventListener('route', (e) => {
+    if (recState !== 'listening' || !rec || !mixing || !e.detail.track || rec.audioTrack === e.detail.track) return;
+    rec.audioTrack = e.detail.track; rec.restart();
+  });
+  mic.addEventListener('second', (e) => {
+    if (recState === 'listening' && mixing && !e.detail.ok) notice(T('マイクを使えなくなったので，タブの音声だけで認識を続けます．'), 'warn', 10000);
+  });
+  /** タブの音声に合わせるマイクの deviceId（選んであればそれ，無ければ Chrome の既定のマイク） */
+  async function mixMicId() {
+    if (settings.lastDevice && mic.devices.some((d) => d.deviceId === settings.lastDevice)) return settings.lastDevice;
+    const st = await navigator.mediaDevices.getUserMedia({ audio: true });
+    const id = st.getAudioTracks()[0].getSettings().deviceId || '';
+    st.getTracks().forEach((tr) => tr.stop());
+    return id;
+  }
   function renderInputLabel() {
     const sel = $('#selDevice');
-    $('#emptyInput').textContent = settings.input === 'tab' ? T('タブ・画面の音声') : (sel.selectedOptions[0] ? sel.selectedOptions[0].textContent : T('既定のマイク'));
+    $('#emptyInput').textContent = settings.input === 'tab' ? (settings.tabMic ? T('タブの音声＋マイク') : T('タブ・画面の音声')) : (sel.selectedOptions[0] ? sel.selectedOptions[0].textContent : T('既定のマイク'));
   }
 
   /** 端末内の認識モデルを用意する（未取得なら取得．クリック直後でないと取得できない）．使えるなら true */
@@ -377,12 +399,21 @@
       }
       console.warn('[mic]', e);
     }
+    mixing = false;
+    if (isTab && settings.tabMic) {
+      try {
+        const id = await mixMicId();
+        mixing = !!id && await mic.setSecond(id);
+      } catch (e) { console.warn('[mic] マイクの併用', e); }
+      if (mixing) track = mic.outTrack || mic.track;
+      else notice(T('マイクを開けなかったので，タブの音声だけで認識します（Chrome にマイクの使用を許可してください）．'), 'warn', 12000);
+    }
     const local = await localP;
-    const via = (c) => T('{a}・{b}', { a: c, b: isTab ? T('タブの音声') : T('マイク') });
+    const via = (c) => T('{a}・{b}', { a: c, b: mixing ? T('タブ＋マイク') : isTab ? T('タブの音声') : T('マイク') });
 
     // 連続：continuous=true の 1 セッション．1文ごと：1 文ごとに作り直す（字幕ちゃん既定）．
     // 1文ごとだと，Chrome が長い発話の途中で確定を出すとそこでセッションが終わり，残りは次のセッションの起動待ちの間に落ちる
-    rec = new JimakuRecognizer({ lang: settings.srcLang, processLocally: local, mode: settings.mode, shortPause: 0, audioTrack: track, noStallFallback: isTab });
+    rec = new JimakuRecognizer({ lang: settings.srcLang, processLocally: local, mode: settings.mode, shortPause: 0, audioTrack: track, fallbackTrack: mixing ? mic.track : null, noStallFallback: isTab });
     rec.addEventListener('interim', (e) => onInterim(e.detail.text));
     rec.addEventListener('final', (e) => { if (e.detail.text) addLine(e.detail.text); });
     rec.addEventListener('fallback', () => { notice(T('端末内の音声認識が使えないため，クラウド認識に切り替えました．'), 'warn', 10000); setRec('listening', via(T('クラウド'))); });
@@ -395,13 +426,22 @@
     await rec.start();
     setRec('listening', via(local ? T('端末内') : T('クラウド')));
   }
-  function stop(state = 'idle') {
+  /** final：利用者が止めた（設定の反映のための作り直しでは false） */
+  function stop(state = 'idle', final = true) {
     if (rec) { rec.stop(); rec = null; }
-    mic.close();
+    mic.close(); mixing = false;
     onInterim('');
     meterBars.forEach((b) => b.classList.remove('on'));
     setRec(state);
     saveSession();
+    // 会議は止めたときに議事録を仕上げる（最後の要約のあとに話された分を取り込む）
+    if (final && isMeeting() && S.chars > lastSumChars) setTimeout(finishMinutes, 1200);
+  }
+  async function finishMinutes() {
+    const sess = S;
+    for (let k = 0; k < 300 && sumBusy; k++) await new Promise((r) => setTimeout(r, 200));
+    if (sess !== S || recState === 'listening' || S.chars <= lastSumChars) return;
+    summarize();
   }
   const toggleRun = () => (recState === 'listening' ? stop() : start());
 
@@ -439,7 +479,8 @@
         model: settings.engine, prev: fresh && !cut ? null : sess.summary,
         elapsed: fmt(sess === S ? Date.now() - sess.startedAt : (last ? last.tEnd || last.t : 0)), langName: srcInfo(settings.srcLang)[1], outName: outLangName(),
         transcript,
-        talkMin: settings.talkMin || 0, noSplit: fresh || settings.autoSplit === 'off',
+        purpose: isMeeting(sess) ? 'meeting' : 'talk',
+        talkMin: settings.talkMin || 0, noSplit: fresh || settings.autoSplit === 'off' || isMeeting(sess),
         noSplitBefore: sess.noSplitBefore ? fmt(sess.noSplitBefore) : '',
         fallback: !isOllama() && preferredLocal() ? 'ollama:' + preferredLocal() : '',   // Claude がネットにつながらないときの代わり
       }),
@@ -458,11 +499,12 @@
     if ('LanguageModel' in self) {
       if (!promptSpec) promptSpec = await (await fetch('assets/prompt.json')).json();
       const langName = srcInfo(settings.srcLang)[1];
-      const outName = outLangName(), nanoKey = langName + '|' + outName;
+      const spec = isMeeting() && promptSpec.meeting ? promptSpec.meeting : promptSpec;
+      const outName = outLangName(), nanoKey = langName + '|' + outName + '|' + (spec === promptSpec ? 'talk' : 'meeting');
       if (!nanoBase || nanoLang !== nanoKey) {
         try { nanoBase && nanoBase.destroy(); } catch (e) {}
         nanoBase = await LanguageModel.create({
-          initialPrompts: [{ role: 'system', content: promptSpec.system.replace('{LANG}', langName).replace(/\{OUT\}/g, outName) }],
+          initialPrompts: [{ role: 'system', content: spec.system.replace('{LANG}', langName).replace(/\{OUT\}/g, outName) }],
           expectedInputs: [{ type: 'text', languages: ['en', 'ja'] }],
           expectedOutputs: [{ type: 'text', languages: [outLangCode()] }],
         });
@@ -487,7 +529,7 @@
             limit = Math.floor(limit * 0.65); msg = build(limit);
           }
         }
-        const out = await sess.prompt(msg, { responseConstraint: promptSpec.schema });
+        const out = await sess.prompt(msg, { responseConstraint: spec.schema });
         return JSON.parse(out);
       } finally { try { sess.destroy(); } catch (e) {} }
     }
@@ -552,14 +594,27 @@
   }, 1000);
 
   // ---- 要約の描画：変わった項目にだけ「更新」の印を付ける
+  // label・head：[講演・発表, 会議]（head は見出し．無ければ HTML のまま）
   const SECTIONS = [
-    { id: 'secHow', label: T('説明の仕方'), key: (s) => s.how },
-    { id: 'secOverall', label: T('全体要約'), key: (s) => s.overall },
-    { id: 'secQuestions', label: T('質問'), key: (s) => s.questions },
-    { id: 'secFlow', label: T('流れ'), key: (s) => s.flow },
-    { id: 'secPoints', label: T('要点'), key: (s) => s.points },
-    { id: 'secTerms', label: T('用語'), key: (s) => s.terms },
+    { id: 'secDecisions', label: [T('決定'), T('決定')], key: (s) => s.decisions },
+    { id: 'secActions', label: [T('宿題'), T('宿題')], key: (s) => s.actions },
+    { id: 'secOpen', label: [T('未決'), T('未決')], key: (s) => s.open },
+    { id: 'secHow', label: [T('説明の仕方'), T('説明の仕方')], key: (s) => s.how },
+    { id: 'secOverall', label: [T('全体要約'), T('概要')], head: [T('全体要約'), T('会議の概要')], key: (s) => s.overall },
+    { id: 'secQuestions', label: [T('質問'), T('確認')], head: [T('質問するなら'), T('確認しておきたい点')], key: (s) => s.questions },
+    { id: 'secFlow', label: [T('流れ'), T('議事')], head: [T('流れ'), T('議事')], key: (s) => s.flow },
+    { id: 'secPoints', label: [T('要点'), T('論点')], head: [T('要点'), T('主な意見・論点')], key: (s) => s.points },
+    { id: 'secTerms', label: [T('用語'), T('用語')], key: (s) => s.terms },
   ];
+  /** 用途（講演・発表／会議）に合わせて，見出し・ボタンの文言を切り替える */
+  function applyPurpose() {
+    const m = isMeeting() ? 1 : 0;
+    document.body.dataset.purpose = m ? 'meeting' : 'talk';
+    SECTIONS.forEach((sec) => { if (sec.head) $('#' + sec.id + ' > h2').textContent = sec.head[m]; });
+    $('#purposePill .pp-text').textContent = settings.purpose === 'meeting' ? T('会議') : T('講演');
+    $('#btnNext .lbl').textContent = settings.purpose === 'meeting' ? T('次の会議へ') : T('次の発表へ');
+    $('#minutesTools').hidden = !(m && S.summary);
+  }
   const lastShown = {};
   function li(text) { const e = document.createElement('li'); e.textContent = text; return e; }
   function arr(v) { return Array.isArray(v) ? v : []; }
@@ -593,6 +648,15 @@
       const d = document.createElement('span'); d.className = 's'; d.textContent = f.s || '';
       e.append(t, h, d); return e;
     }));
+    $('#sDecisions').replaceChildren(...arr(s.decisions).map(li));
+    $('#sActions').replaceChildren(...arr(s.actions).map((a) => {
+      const e = document.createElement('li');
+      if (a.who) { const w = document.createElement('span'); w.className = 'who'; w.textContent = a.who + T('：'); e.appendChild(w); }
+      e.appendChild(document.createTextNode(a.what || ''));
+      if (a.due) { const d = document.createElement('span'); d.className = 'due'; d.textContent = T('期限：{d}', { d: a.due }); e.appendChild(d); }
+      return e;
+    }));
+    $('#sOpen').replaceChildren(...arr(s.open).map(li));
     $('#sPoints').replaceChildren(...arr(s.points).map(li));
     $('#sQuestions').replaceChildren(...arr(s.questions).map(li));
     $('#sTerms').replaceChildren(...arr(s.terms).map((t) => {
@@ -615,13 +679,14 @@
       el.classList.remove('fresh');
       if (fresh) { void el.offsetWidth; el.classList.add('fresh'); }
       if (has) {
-        const a = document.createElement('a'); a.href = '#' + sec.id; a.textContent = sec.label;
+        const a = document.createElement('a'); a.href = '#' + sec.id; a.textContent = sec.label[isMeeting() ? 1 : 0];
         if (fresh) a.className = 'fresh';
         a.addEventListener('click', (ev) => { ev.preventDefault(); el.scrollIntoView({ block: 'start' }); });
         toc.push(a);
       }
     });
     $('#toc').replaceChildren(...toc);
+    applyPurpose();
     renderCrumb();
     renderTopicState();
     updateMini();
@@ -764,7 +829,7 @@
     const cur = newSession();
     cur.startedAt = prev.startedAt + t0;
     cur.meta.event = prev.meta.event || ''; cur.meta.group = prev.meta.group || '';
-    cur.lang = prev.lang;
+    cur.lang = prev.lang; cur.purpose = prev.purpose;
     cur.lines = prev.lines.splice(idx);
     cur.lines.forEach((l) => { l.t -= t0; if (l.tEnd) l.tEnd -= t0; });
     const ni = prev.nowLog.findIndex((n) => n.t >= t0);
@@ -975,10 +1040,12 @@
   // ---------------------------------------------------------------- 設定（閉じたときに認識へ反映）
   const dlg = $('#dlgSettings');
   let snap = '';
-  const recKey = () => [settings.input, settings.recog, settings.mode, settings.srcLang, settings.dstLang].join('|');
+  const recKey = () => [settings.input, settings.tabMic, settings.recog, settings.mode, settings.srcLang, settings.dstLang].join('|');
   function openSettings(focusSel) {
     snap = recKey();
     $$('input[name="src"]').forEach((r) => { r.checked = (r.value === 'tab') === (settings.input === 'tab'); });
+    $$('input[name="purpose"]').forEach((r) => { r.checked = r.value === settings.purpose; });
+    $('#chkTabMic').checked = !!settings.tabMic;
     $$('input[name="recog"]').forEach((r) => { r.checked = r.value === settings.recog; });
     $$('input[name="mode"]').forEach((r) => { r.checked = r.value === settings.mode; });
     $$('input[name="interval"]').forEach((r) => { r.checked = Number(r.value) === Number(settings.interval); });
@@ -992,9 +1059,16 @@
   }
   dlg.addEventListener('close', async () => {
     applyView(); renderEngineChip(); renderInputLabel();
+    const want = settings.purpose === 'meeting' ? 'meeting' : 'talk';
+    if ((S.purpose || 'talk') !== want) {                       // 用途を変えた：いまの記録に反映し，次の要約から新しい形で作る
+      S.purpose = want; cancelSplit(true);
+      Object.keys(lastShown).forEach((k) => delete lastShown[k]);
+      if (S.lines.length) { lastSumChars = 0; lastSumAt = 0; saveSession(); }
+    }
+    applyPurpose();
     if (recKey() !== snap) {
       S.lang = S.lines.length ? S.lang : { src: settings.srcLang, dst: settings.dstLang };
-      if (recState === 'listening') { stop(); await start(); notice(T('設定を反映して認識を始め直しました．'), 'info', 5000); }
+      if (recState === 'listening') { stop('idle', false); await start(); notice(T('設定を反映して認識を始め直しました．'), 'info', 5000); }
     }
   });
   function fillLangSelects() {
@@ -1013,11 +1087,36 @@
     $$('input[name="src"]').forEach((r) => { r.checked = r.value === 'mic'; });
     saveSettings(); renderInputLabel();
   });
+  $$('input[name="purpose"]').forEach((r) => r.addEventListener('change', () => { settings.purpose = r.value; saveSettings(); }));
+  $('#chkTabMic').addEventListener('change', () => {
+    settings.tabMic = $('#chkTabMic').checked;
+    if (settings.tabMic) { settings.input = 'tab'; $$('input[name="src"]').forEach((r) => { r.checked = r.value === 'tab'; }); }   // マイクを合わせるのはタブの音声
+    saveSettings(); renderInputLabel();
+  });
   $$('input[name="recog"]').forEach((r) => r.addEventListener('change', () => { settings.recog = r.value; saveSettings(); }));
   $$('input[name="mode"]').forEach((r) => r.addEventListener('change', () => { settings.mode = r.value; saveSettings(); }));
   $$('input[name="interval"]').forEach((r) => r.addEventListener('change', () => { settings.interval = Number(r.value); saveSettings(); }));
   $$('input[name="autoSplit"]').forEach((r) => r.addEventListener('change', () => { settings.autoSplit = r.value; saveSettings(); if (r.value === 'off') cancelSplit(true); }));
   $('#selTalkMin').addEventListener('change', () => { settings.talkMin = Number($('#selTalkMin').value) || 0; saveSettings(); });
+  /** 補助プログラムをブラウザから起動する：起動用アプリ（tools/install_helper.sh が入れる）の URL を開き，つながるまで待つ */
+  const HELPER_URL = 'tsuyakuyouyakuchan://start';
+  let launching = false;
+  async function launchHelper() {
+    if (launching) return;
+    if (Store.mode === 'server') { notice(T('補助プログラムはすでに動いています．'), 'info', 4000); return; }
+    launching = true;
+    notice(T('補助プログラムを起動しています…（Chrome が確認を出したら「開く」を押してください）'), 'info', 20000);
+    try { location.href = HELPER_URL; } catch (e) {}
+    let ok = false;
+    for (let k = 0; k < 15 && !ok; k++) {
+      await new Promise((r) => setTimeout(r, 1000));
+      ok = (await connectHelper(true)).mode === 'server';
+    }
+    launching = false;
+    if (ok) notice(T('補助プログラムにつながりました．'), 'info', 5000);
+    else notice(T('補助プログラムを起動できませんでした．この Mac にまだ入れていないときは，説明書の「補助プログラム」の手順で入れてください．'), 'warn', 15000);
+  }
+  $('#btnHelperStart').addEventListener('click', launchHelper);
   $('#btnHelper').addEventListener('click', async () => {
     const r = await connectHelper(true);
     if (r.mode !== 'server') notice(T('補助プログラムが見つかりませんでした．説明書の「補助プログラム」の手順で起動してから，もう一度押してください．'), 'warn', 12000);
@@ -1038,6 +1137,12 @@
   $('#emptySettings').addEventListener('click', () => openSettings());
   $('#engineChip').addEventListener('click', () => openSettings());
   $('#langPill').addEventListener('click', () => openSettings('#selSrc'));
+  $('#purposePill').addEventListener('click', () => openSettings('input[name="purpose"]:checked'));
+  $('#btnCopyMin').addEventListener('click', async () => {
+    try { await navigator.clipboard.writeText(Store.minutesMarkdown(S, false)); notice(T('議事録をクリップボードに写しました（Markdown）．'), 'info', 5000); }
+    catch (e) { notice(T('クリップボードに写せませんでした：{m}', { m: e.message }), 'warn', 8000); }
+  });
+  $('#btnSaveMin').addEventListener('click', () => Store.download(S, 'md'));
   // 幅が狭いときの「書き起こし／要約」切り替え
   $$('#tabs button').forEach((b) => b.addEventListener('click', () => {
     $('main').dataset.pane = b.dataset.pane;
@@ -1045,7 +1150,7 @@
   }));
 
   // 動作確認用（コンソールから模擬の文を流し込む）
-  window.__dtys = { addLine, onInterim, summarize, nextTalk, considerSplit, setRec, notice, get session() { return S; } };
+  window.__dtys = { addLine, onInterim, summarize, nextTalk, considerSplit, setRec, notice, renderSummary, settings, get session() { return S; } };
 
   // ---------------------------------------------------------------- 初期化
   /** 要素の中の日本語の文字ノードを辞書で置き換える（I18N.apply が対象外にする部分用） */
@@ -1068,6 +1173,7 @@
   $$('input[name="theme"]').forEach((r) => r.addEventListener('change', () => Theme.set(r.value)));
   Theme.onChange(syncTheme); syncTheme(Theme.get());
   fillLangSelects();
+  applyPurpose();
   applyView();
   setRec('idle');
   S.lines.forEach(renderLine);
@@ -1084,7 +1190,11 @@
   mic.refreshDevices();
   renderInputLabel();
   renderEngineChip();
-  connectHelper(!!settings.helper).then(() => { if (restored && S.lines.length) saveSession(); });
+  connectHelper(!!settings.helper).then((r) => {
+    if (restored && S.lines.length) saveSession();
+    // 以前は補助プログラムで使っていたのに，いまは動いていない：その場で起動できるようにする
+    if (settings.helper && r.mode !== 'server') notice(T('補助プログラムが動いていません（いまはブラウザだけで動作中）．'), 'warn', 30000, { label: T('起動する'), fn: launchHelper });
+  });
   (() => {
     const notes = [];
     if (!(window.SpeechRecognition || window.webkitSpeechRecognition)) notes.push(T('音声認識が使えません（パソコン版の Google Chrome で開いてください）'));
