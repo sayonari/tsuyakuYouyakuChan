@@ -155,7 +155,7 @@
           <label><input type="radio" name="purpose" value="talk"><span>講演・発表<small>何の話かを追いかける要約と質問案</small></span></label>
           <label><input type="radio" name="purpose" value="meeting"><span>会議<small>決定事項・宿題・未決事項つきの議事録</small></span></label>
         </div>
-        <p class="hint">「会議」では，1 回の会議を 1 つの記録にまとめ（議題ごとに記録を分けません），停止したときに議事録を仕上げます．日本語の会議なら，話される言語を「日本語」，翻訳先を「翻訳しない」にします．</p>
+        <p class="hint">「会議」では，1 回の会議を 1 つの記録にまとめ（議題ごとに記録を分けません），停止したときに 3 段階の記録（全文・話し合いを書き下した議事録・A4 1 枚の要約）を作ります（補助プログラムが必要）．日本語の会議なら，話される言語を「日本語」，翻訳先を「翻訳しない」にします．</p>
       </section>
 
       <section class="set">
@@ -306,9 +306,17 @@
     </header>
     <nav id="toc" aria-label="要約の項目"></nav>
     <div id="minutesTools" hidden>
-      <button type="button" class="tbtn small" id="btnCopyMin" title="議事録（書き起こしを除く）を Markdown でクリップボードに写します">議事録をコピー</button>
-      <button type="button" class="tbtn small ghost" id="btnSaveMin" title="議事録と書き起こしを Markdown のファイルで保存します">ファイルで保存</button>
+      <div id="mviewTabs" class="seg" role="tablist" aria-label="議事録の表示">
+        <button type="button" data-v="live" aria-selected="true" title="会議中に更新していた要約（いまの話題・議事・決定・宿題）">会議中の要約</button>
+        <button type="button" data-v="digest" title="会議全体を見渡した要約（A4 1 枚ほど）">要約（A4 1枚）</button>
+        <button type="button" data-v="detail" title="話し合いを順に書き下した議事録">議事録</button>
+      </div>
+      <button type="button" class="tbtn small" id="btnCopyMin" title="いま表示しているものを Markdown でクリップボードに写します">コピー</button>
+      <button type="button" class="tbtn small ghost" id="btnSaveMin" title="要約・議事録・全文（音声認識の結果すべて）を Markdown のファイルで保存します">ファイルで保存</button>
+      <button type="button" class="tbtn small ghost" id="btnMakeMin" title="書き起こし全体から，議事録（書き下し）と要約（A4 1 枚）を作り直します">議事録を作る</button>
+      <span id="minState" class="min-state" role="status"></span>
     </div>
+    <div id="minutesView" hidden></div>
     <section class="sec lead" id="secDecisions"><h2>決定事項</h2><ul id="sDecisions" class="points"></ul></section>
     <section class="sec lead" id="secActions"><h2>宿題（担当・期限）</h2><ul id="sActions" class="points actions"></ul></section>
     <section class="sec" id="secOpen"><h2>未決事項・持ち越し</h2><ul id="sOpen" class="points"></ul></section>

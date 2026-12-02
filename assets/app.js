@@ -435,13 +435,83 @@
     setRec(state);
     saveSession();
     // 会議は止めたときに議事録を仕上げる（最後の要約のあとに話された分を取り込む）
-    if (final && isMeeting() && S.chars > lastSumChars) setTimeout(finishMinutes, 1200);
+    if (final && isMeeting() && S.lines.length) setTimeout(finishMinutes, 1200);
   }
   async function finishMinutes() {
     const sess = S;
     for (let k = 0; k < 300 && sumBusy; k++) await new Promise((r) => setTimeout(r, 200));
-    if (sess !== S || recState === 'listening' || S.chars <= lastSumChars) return;
-    summarize();
+    if (sess !== S || recState === 'listening') return;
+    if (S.chars > lastSumChars) await summarize();
+    if (sess !== S || recState === 'listening') return;
+    // 続けて 3 段階の記録（議事録の書き下し・A4 1 枚の要約）を作る．前に作ったあと話が増えていなければ作らない
+    if (S.chars >= MIN_MINUTES_CHARS && !(S.minutes && S.minutes.chars === S.chars)) makeMinutes(sess);
+  }
+
+  // ---------------------------------------------------------------- 議事録（会議を止めたあとの 3 段階の記録）
+  // 全文＝書き起こしそのもの．議事録（話し合いの書き下し）と要約（A4 1 枚）は補助プログラムが書き起こし全体から作る
+  const MIN_MINUTES_CHARS = 300;
+  let minBusy = null, mview = 'live';
+  const hasMin = (sess = S) => Store.hasMinutes(sess);
+  function setMinState(t) { $('#minState').textContent = t || ''; }
+  async function makeMinutes(sess = S) {
+    if (minBusy) return;
+    if (settings.engine === 'nano' || !Store.api) { notice(T('議事録（書き下し）と要約（A4 1 枚）を作るには，補助プログラムにつないで Claude かローカル LLM を選んでください．書き起こしの全文は保存されています．'), 'warn', 12000); return; }
+    minBusy = sess.id; renderMinutes();
+    try {
+      await saveSession(sess);
+      const post = await (await fetch(Store.api + '/api/minutes', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id: sess.id, data: sess, model: settings.engine, langName: srcInfo(settings.srcLang)[1], outName: outLangName(),
+          fallback: !isOllama() && preferredLocal() ? 'ollama:' + preferredLocal() : '' }),
+      })).json();
+      if (!post.ok) throw new Error(post.error || T('議事録を作れませんでした'));
+      const t0 = Date.now();
+      for (;;) {
+        await new Promise((r) => setTimeout(r, 2500));
+        const j = await (await fetch(Store.api + '/api/minutes?id=' + encodeURIComponent(sess.id))).json();
+        if (j.state === 'done') {
+          sess.minutes = j.minutes;
+          await saveSession(sess);
+          if (sess === S) { mview = 'digest'; notice(T('議事録ができました（要約・議事録・全文）．'), 'info', 8000); }
+          break;
+        }
+        if (j.state !== 'running') throw new Error(j.error || T('議事録を作れませんでした'));
+        if (sess === S) setMinState(T('議事録を作成中… {a}/{b}（{s} 秒）', { a: j.done || 0, b: j.total || '?', s: Math.round((Date.now() - t0) / 1000) }));
+      }
+    } catch (e) {
+      console.warn('[minutes]', e);
+      notice(T('議事録を作れませんでした：{m}（書き起こしは保存されています．「議事録を作る」でやり直せます）', { m: e.message }), 'warn', 15000);
+    } finally { minBusy = null; setMinState(''); renderMinutes(); }
+  }
+  function renderMinutes() {
+    const m = isMeeting(), has = m && hasMin();
+    if (!has && mview !== 'live') mview = 'live';
+    document.body.dataset.mview = m ? mview : 'live';
+    $('#minutesTools').hidden = !(m && (S.summary || S.lines.length));
+    $('#mviewTabs').hidden = !has;
+    $$('#mviewTabs button').forEach((b) => b.setAttribute('aria-selected', String(b.dataset.v === mview)));
+    const btn = $('#btnMakeMin');
+    btn.disabled = !!minBusy || recState === 'listening' || S.chars < MIN_MINUTES_CHARS;
+    btn.textContent = minBusy === S.id ? T('議事録を作成中…') : has ? (S.minutes.chars === S.chars ? T('議事録を作り直す') : T('議事録を更新する（続きを反映）')) : T('議事録を作る');
+    const view = $('#minutesView');
+    view.hidden = !(has && mview !== 'live');
+    if (view.hidden) { view.replaceChildren(); return; }
+    const el = (tag, text, cls) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+    const out = [], g = S.minutes.digest || {};
+    const paras = (text) => String(text || '').split(/\n\s*\n/).map((x) => x.trim()).filter(Boolean).map((x) => el('p', x));
+    if (mview === 'digest') {
+      const list = (h, items, fn) => { if (items && items.length) { const ul = el('ul'); items.forEach((x) => ul.appendChild(fn ? fn(x) : el('li', x))); out.push(el('h2', h), ul); } };
+      if (g.overview) out.push(el('h2', T('概要')), ...paras(g.overview));
+      list(T('議題ごとの要点'), g.topics, (t) => { const li = el('li'); li.append(el('span', (t.h || '') + T('：'), 'who'), document.createTextNode(t.s || '')); return li; });
+      list(T('決定事項'), g.decisions);
+      list(T('宿題（担当・期限）'), g.actions, (a) => { const li = el('li'); if (a.who) li.append(el('span', a.who + T('：'), 'who')); li.append(document.createTextNode(a.what || '')); if (a.due) li.append(el('span', T('期限：{d}', { d: a.due }), 'due')); return li; });
+      list(T('未決事項・持ち越し'), g.open);
+      if (g.next) out.push(el('h2', T('次回・今後')), ...paras(g.next));
+      out.push(el('p', T('{n} 字', { n: Store.digestMarkdown(S).length }), 'len'));
+    } else {
+      (S.minutes.detail || []).forEach((x) => { const h = el('h2', x.h || ''); if (x.t) h.append(el('span', x.t + '〜', 't')); out.push(h, ...paras(x.body)); });
+    }
+    view.replaceChildren(...out);
   }
   const toggleRun = () => (recState === 'listening' ? stop() : start());
 
@@ -613,7 +683,7 @@
     SECTIONS.forEach((sec) => { if (sec.head) $('#' + sec.id + ' > h2').textContent = sec.head[m]; });
     $('#purposePill .pp-text').textContent = settings.purpose === 'meeting' ? T('会議') : T('講演');
     $('#btnNext .lbl').textContent = settings.purpose === 'meeting' ? T('次の会議へ') : T('次の発表へ');
-    $('#minutesTools').hidden = !(m && S.summary);
+    renderMinutes();
   }
   const lastShown = {};
   function li(text) { const e = document.createElement('li'); e.textContent = text; return e; }
@@ -1139,10 +1209,13 @@
   $('#langPill').addEventListener('click', () => openSettings('#selSrc'));
   $('#purposePill').addEventListener('click', () => openSettings('input[name="purpose"]:checked'));
   $('#btnCopyMin').addEventListener('click', async () => {
-    try { await navigator.clipboard.writeText(Store.minutesMarkdown(S, false)); notice(T('議事録をクリップボードに写しました（Markdown）．'), 'info', 5000); }
+    const text = hasMin() && mview === 'digest' ? Store.digestMarkdown(S) : hasMin() && mview === 'detail' ? Store.detailMarkdown(S) : Store.minutesMarkdown(S, false);
+    try { await navigator.clipboard.writeText(text); notice(T('クリップボードに写しました（Markdown）．'), 'info', 5000); }
     catch (e) { notice(T('クリップボードに写せませんでした：{m}', { m: e.message }), 'warn', 8000); }
   });
   $('#btnSaveMin').addEventListener('click', () => Store.download(S, 'md'));
+  $('#btnMakeMin').addEventListener('click', () => makeMinutes());
+  $$('#mviewTabs button').forEach((b) => b.addEventListener('click', () => { mview = b.dataset.v; renderMinutes(); $('#right').scrollTo(0, 0); }));
   // 幅が狭いときの「書き起こし／要約」切り替え
   $$('#tabs button').forEach((b) => b.addEventListener('click', () => {
     $('main').dataset.pane = b.dataset.pane;
@@ -1150,7 +1223,7 @@
   }));
 
   // 動作確認用（コンソールから模擬の文を流し込む）
-  window.__dtys = { addLine, onInterim, summarize, nextTalk, considerSplit, setRec, notice, renderSummary, settings, get session() { return S; } };
+  window.__dtys = { addLine, onInterim, summarize, makeMinutes, renderMinutes, nextTalk, considerSplit, setRec, notice, renderSummary, settings, get session() { return S; } };
 
   // ---------------------------------------------------------------- 初期化
   /** 要素の中の日本語の文字ノードを辞書で置き換える（I18N.apply が対象外にする部分用） */

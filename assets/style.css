@@ -523,3 +523,24 @@ body[data-purpose="meeting"] .purpose-pill { border-color: var(--accent); color:
 .sec.lead .points { font-size: 1.08em; line-height: 1.7; color: var(--fg); }
 .actions .who { font-weight: 700; }
 .actions .due { margin-left: .5em; font-size: .88em; color: var(--muted); white-space: nowrap; }
+
+/* ---- 会議：止めたあとの 3 段階の記録（会議中の要約／要約（A4 1 枚）／議事録） */
+#minutesTools { align-items: center; }
+#mviewTabs { display: inline-flex; border: 1px solid var(--line, #8884); border-radius: 8px; overflow: hidden; }
+#mviewTabs[hidden] { display: none; }
+#mviewTabs button { font: inherit; font-size: 12.5px; padding: 5px 11px; border: 0; background: transparent; color: inherit; cursor: pointer; }
+#mviewTabs button + button { border-left: 1px solid var(--line, #8884); }
+#mviewTabs button[aria-selected="true"] { background: var(--accent); color: var(--accent-ink); }
+.min-state { font-size: 12px; opacity: .75; }
+#minutesView[hidden] { display: none; }
+#minutesView { padding: 6px 0 40px; line-height: 1.85; }
+#minutesView h2 { font-size: 1.02em; color: var(--accent); margin: 22px 0 6px; }
+#minutesView h2 .t { font-weight: 400; font-size: .85em; opacity: .65; margin-left: .6em; }
+#minutesView p { margin: 0 0 .8em; }
+#minutesView ul { margin: 0 0 .6em; padding-left: 1.3em; }
+#minutesView li { margin: .25em 0; }
+#minutesView .who { font-weight: 600; }
+#minutesView .due { margin-left: .6em; opacity: .7; font-size: .92em; }
+#minutesView .len { font-size: 12px; opacity: .6; }
+body[data-mview="digest"] #right > .sec, body[data-mview="detail"] #right > .sec,
+body[data-mview="digest"] #toc, body[data-mview="detail"] #toc { display: none; }

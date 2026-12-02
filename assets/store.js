@@ -247,6 +247,46 @@
     return L.join('\n');
   }
 
+  // ---- 会議の 3 段階の記録（server.py の digest_markdown・detail_markdown・transcript_markdown と同じ並び）
+  function meetingHead(data, name) {
+    const s = (data.minutes && data.minutes.digest) || data.summary || {}, meta = data.meta || {}, lines = data.lines || [];
+    const L = [`# ${talkTitle(data) || '会議の記録'}（${name}）`, ''];
+    if (data.startedAt) {
+      const d = new Date(data.startedAt), l = lines[lines.length - 1];
+      L.push(`- 日時：${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}` + (l ? `（${fmtMs(l.tEnd || l.t)}）` : ''));
+    }
+    if (meta.event) L.push('- 分類：' + [meta.event, meta.group].filter(Boolean).join(' › '));
+    const who = s.participants || s.speaker;
+    if (who) L.push(`- 参加者：${who}`);
+    L.push(`- 記録ID：${data.id == null ? '' : data.id}`);
+    return L;
+  }
+  /** 要約（A4 1 枚） */
+  function digestMarkdown(data) {
+    const g = (data.minutes && data.minutes.digest) || {}, v = (x) => (x == null ? '' : x);
+    const L = meetingHead(data, '要約');
+    if (g.overview) L.push('', '## 概要', '', g.overview);
+    if (g.topics && g.topics.length) L.push('', '## 議題ごとの要点', '', ...g.topics.map((t) => `- **${v(t.h)}**：${v(t.s)}`));
+    if (g.decisions && g.decisions.length) L.push('', '## 決定事項', '', ...g.decisions.map((p) => `- ${p}`));
+    if (g.actions && g.actions.length) L.push('', '## 宿題（担当・期限）', '', '| 担当 | 内容 | 期限 |', '|---|---|---|', ...g.actions.map((a) => `| ${v(a.who)} | ${v(a.what)} | ${v(a.due)} |`));
+    if (g.open && g.open.length) L.push('', '## 未決事項・持ち越し', '', ...g.open.map((p) => `- ${p}`));
+    if (g.next) L.push('', '## 次回・今後', '', g.next);
+    return L.join('\n') + '\n';
+  }
+  /** 議事録（話し合いの書き下し） */
+  function detailMarkdown(data) {
+    const L = meetingHead(data, '議事録');
+    for (const x of ((data.minutes && data.minutes.detail) || [])) L.push('', `## ${x.h || ''}（${x.t || ''}〜）`, '', x.body || '');
+    return L.join('\n') + '\n';
+  }
+  /** 全文（音声認識の結果すべて） */
+  function transcriptMarkdown(data) {
+    const L = meetingHead(data, '全文'); L.push('');
+    for (const l of (data.lines || [])) { L.push(`**[${fmtMs(l.t)}]** ${l.ja || l.en || ''}`); if (l.ja) L.push(`> ${l.en || ''}`); L.push(''); }
+    return L.join('\n');
+  }
+  const hasMinutes = (data) => !!(data && data.purpose === 'meeting' && data.minutes && data.minutes.digest);
+
   // server.py の to_markdown の移植
   function toMarkdown(data) {
     if (data.purpose === 'meeting') return minutesMarkdown(data);
@@ -292,7 +332,12 @@
     const t = safeName(talkTitle(data));
     const base = t ? `${data.id}_${t}` : String(data.id);
     if (kind === 'json') saveBlob(JSON.stringify(data, null, 1), 'application/json', base + '.json');
-    else saveBlob(toMarkdown(data), 'text/markdown;charset=utf-8', base + '.md');
+    else if (hasMinutes(data)) {                     // 会議：要約・議事録・全文の 3 つに分けて保存する
+      const md = 'text/markdown;charset=utf-8';
+      saveBlob(digestMarkdown(data), md, base + '_1要約.md');
+      setTimeout(() => saveBlob(detailMarkdown(data), md, base + '_2議事録.md'), 400);
+      setTimeout(() => saveBlob(transcriptMarkdown(data), md, base + '_3全文.md'), 800);
+    } else saveBlob(toMarkdown(data), 'text/markdown;charset=utf-8', base + '.md');
   }
 
   // ------------------------------------------------------------ 書き出し・読み込み（ブラウザ内の記録）
@@ -325,6 +370,6 @@
     return { ok: true, added, updated, skipped };
   }
 
-  const store = { mode: 'browser', api: null, connect, save, list, get, search, setMeta, remove, reveal, toMarkdown, minutesMarkdown, download, exportAll, importAll, saveOnUnload };
+  const store = { mode: 'browser', api: null, connect, save, list, get, search, setMeta, remove, reveal, toMarkdown, minutesMarkdown, digestMarkdown, detailMarkdown, transcriptMarkdown, hasMinutes, download, exportAll, importAll, saveOnUnload };
   window.DtysStore = store;
 })();

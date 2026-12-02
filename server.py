@@ -35,6 +35,7 @@ import re
 import shutil
 import subprocess
 import threading
+from concurrent.futures import ThreadPoolExecutor
 import time
 import urllib.error
 import urllib.request
@@ -259,6 +260,153 @@ def summarize(req):
         raise
 
 
+# ===================================================================== 議事録（会議を止めたあとに作る 3 段階の記録）
+# ① 全文（音声認識の結果すべて）② 議事録（話し合いの書き下し．区間ごとに作ってつなぐ）③ 要約（A4 1 枚．② を見渡して作る）
+_jobs = {}                        # 記録ID → {'state': 'running'|'done'|'error', 'done', 'total', 'minutes', 'error'}
+_CJK = r'[぀-ヿ㐀-鿿＀-￯]'
+
+
+def _llm(system, prompt, schema, model, fallback=''):
+    """指示文と入力を渡して JSON を 1 個受け取る（Claude／Ollama．Claude がつながらなければ fallback）"""
+    global _ollama_last
+
+    def ollama(m):
+        global _ollama_last
+        ensure_ollama()
+        _ollama_last = time.time()
+        body = {'model': m, 'stream': False, 'format': schema, 'keep_alive': OLLAMA_KEEP,
+                'messages': [{'role': 'system', 'content': system}, {'role': 'user', 'content': prompt}],
+                'options': {'num_ctx': 16384, 'temperature': 0.2}}
+        if re.match(r'(qwen3|deepseek-r1|magistral)', m):
+            body['think'] = False
+        try:
+            out = _http_json(OLLAMA_URL + '/api/chat', body, timeout=900)
+        except urllib.error.HTTPError as e:
+            if 'think' not in body:
+                raise
+            body.pop('think')
+            out = _http_json(OLLAMA_URL + '/api/chat', body, timeout=900)
+        _ollama_last = time.time()
+        return extract_json(out.get('message', {}).get('content', ''))
+
+    if model.startswith('ollama:'):
+        return ollama(model[len('ollama:'):])
+    args = [CLAUDE, '-p', '--model', model if model in CLAUDE_MODELS else 'sonnet', '--safe-mode', '--tools', '',
+            '--strict-mcp-config', '--no-session-persistence', '--system-prompt', system, '--output-format', 'json']
+    try:
+        p = subprocess.run(args, input=prompt, capture_output=True, text=True, cwd=str(WORK), timeout=600)
+        if p.returncode != 0 and not p.stdout.strip():
+            raise RuntimeError((p.stderr or 'claude の実行に失敗').strip()[:400])
+        out = json.loads(p.stdout)
+        if out.get('is_error'):
+            raise RuntimeError(str(out.get('result') or out.get('subtype') or 'claude エラー')[:400])
+        return extract_json(out.get('result', ''))
+    except Exception as e:
+        if fallback.startswith('ollama:') and (NET_ERR.search(str(e)) or isinstance(e, subprocess.TimeoutExpired)):
+            return ollama(fallback[len('ollama:'):])
+        raise
+
+
+def _src_text(l):
+    """行の原文．日本語などの音声認識は語の間に空白が入るので詰める"""
+    t = str(l.get('en') or l.get('ja') or '').strip()
+    return re.sub(f'(?<={_CJK}) +(?={_CJK})', '', t)
+
+
+def _chunks(lines, size):
+    """書き起こしを size 字ほどの区間に分ける（行の途中では切らない．最後の半端は前の区間に足す）"""
+    out, cur, n = [], [], 0
+    for l in lines:
+        s = f"[{fmt_ms(l.get('t'))}] {_src_text(l)}"
+        if cur and n + len(s) > size:
+            out.append(cur)
+            cur, n = [], 0
+        cur.append(s)
+        n += len(s) + 1
+    if cur:
+        if out and n < size * 0.3:
+            out[-1] += cur
+        else:
+            out.append(cur)
+    return out
+
+
+def make_minutes(data, model, fallback, lang_name, out_name, job):
+    spec = PROMPT['minutes']
+    fill = lambda t: t.replace('{LANG}', lang_name).replace('{OUT}', out_name)
+    lines = [l for l in (data.get('lines') or []) if _src_text(l)]
+    live = data.get('summary') or {}
+    local = model.startswith('ollama:')
+    chunks = _chunks(lines, 3500 if local else 7000)
+    job.update(total=len(chunks) + 1, done=0)
+    agenda = '\n'.join(f"- {f.get('t', '')} {f.get('h', '')}" for f in (live.get('flow') or [])) or '（なし）'
+    terms = '、'.join(filter(None, [(t.get('ja') or t.get('en') or '') for t in (live.get('terms') or [])])) or '（なし）'
+    head = (f"# 会議\n{live.get('title') or '（不明）'}\n参加者の手掛かり：{live.get('speaker') or '（不明）'}\n\n"
+            f"# 会議の議題（目安．会議中の速報なので誤りを含むことがある）\n{agenda}\n\n# 出てくる用語・固有名詞（参考）\n{terms}\n\n")
+
+    def one(i):
+        prev_tail = '\n'.join(chunks[i - 1][-4:])[-700:] if i else '（なし．ここが会議の最初）'
+        prompt = (head + f"# 直前の区間の末尾（参考．ここは書かない）\n{prev_tail}\n\n"
+                  f"# この区間の書き起こし（全 {len(chunks)} 区間のうち第 {i + 1} 区間．[経過時間] 原文）\n" + '\n'.join(chunks[i])
+                  + "\n\n上の指示どおり JSON だけを出力してください．")
+        r = _llm(fill(spec['detail']['system']), prompt, spec['detail']['schema'], model, fallback)
+        job['done'] += 1
+        return [x for x in (r.get('sections') or []) if isinstance(x, dict) and str(x.get('body') or '').strip()]
+
+    with ThreadPoolExecutor(max_workers=1 if local else 3) as ex:
+        parts = list(ex.map(one, range(len(chunks))))
+    detail = []
+    for i, secs in enumerate(parts):
+        for k, x in enumerate(secs):
+            x = {'t': str(x.get('t') or ''), 'h': str(x.get('h') or '').strip(), 'body': str(x.get('body') or '').strip()}
+            if i and k == 0 and detail and detail[-1]['h'] == x['h']:     # 区間をまたいだ同じ議題はつなぐ
+                detail[-1]['body'] += '\n\n' + x['body']
+            else:
+                detail.append(x)
+    body = '\n\n'.join(f"## {x['h']}（{x['t']}〜）\n\n{x['body']}" for x in detail)
+    limit = 22000 if local else 90000
+    if len(body) > limit:                                                 # 長すぎるときは各議題を同じ割合で切り詰める
+        r = limit / len(body)
+        body = '\n\n'.join(f"## {x['h']}（{x['t']}〜）\n\n{x['body'][:int(len(x['body']) * r)]}…" for x in detail)
+    hint = json.dumps({k: live.get(k) for k in ('decisions', 'actions', 'open') if live.get(k)}, ensure_ascii=False)
+    last = lines[-1] if lines else {}
+    prompt = (f"# 会議\n{live.get('title') or '（不明）'}（長さ {fmt_ms(last.get('tEnd') or last.get('t'))}）\n参加者の手掛かり：{live.get('speaker') or '（不明）'}\n\n"
+              f"# 会議中の要約（参考）\n{hint}\n\n# 議事録（話し合いの書き下し）\n{body}\n\n上の指示どおり JSON だけを出力してください．")
+    digest = _llm(fill(spec['digest']['system']), prompt, spec['digest']['schema'], model, fallback)
+    job['done'] += 1
+    return {'at': int(time.time() * 1000), 'model': model, 'chars': data.get('chars') or 0, 'lines': len(data.get('lines') or []),
+            'detail': detail, 'digest': digest}
+
+
+def start_minutes(req):
+    sid = str(req.get('id', ''))
+    data = req.get('data') if isinstance(req.get('data'), dict) else (load_session(sid) if sid_ok(sid) else None)
+    if not sid_ok(sid) or not data or not data.get('lines'):
+        return {'ok': False, 'error': '記録が見つかりません'}
+    if (_jobs.get(sid) or {}).get('state') == 'running':
+        return {'ok': True, 'running': True}
+    job = _jobs[sid] = {'state': 'running', 'done': 0, 'total': 0}
+    model = str(req.get('model') or 'sonnet')
+
+    def run():
+        try:
+            m = make_minutes(data, model, str(req.get('fallback') or ''), str(req.get('langName') or '日本語'), str(req.get('outName') or '日本語'), job)
+            try:                                   # 画面を閉じていても残るよう，記録にも書いておく（画面が開いていれば画面側も保存する）
+                d = load_session(sid)
+                if d:
+                    d['minutes'] = m
+                    write_session(sid, d)
+            except Exception as e:
+                print('[minutes] 保存', e)
+            job.update(state='done', minutes=m)
+        except Exception as e:
+            print('[minutes]', repr(e))
+            job.update(state='error', error=('時間内に返ってきませんでした' if isinstance(e, subprocess.TimeoutExpired) else str(e))[:400])
+
+    threading.Thread(target=run, daemon=True).start()
+    return {'ok': True}
+
+
 # ---- claude のログイン状態（サブスク＝追加料金なし／API キー＝従量課金）
 _auth = {'at': 0.0, 'info': None}
 
@@ -370,6 +518,64 @@ def minutes_markdown(data):
     return '\n'.join(L)
 
 
+def _meeting_head(data, name):
+    s = (data.get('minutes') or {}).get('digest') or data.get('summary') or {}
+    meta = data.get('meta') or {}
+    lines = data.get('lines') or []
+    L = [f"# {talk_title(data) or '会議の記録'}（{name}）", '']
+    if data.get('startedAt'):
+        L.append('- 日時：' + time.strftime('%Y-%m-%d %H:%M', time.localtime(data['startedAt'] / 1000))
+                 + ('（' + fmt_ms(lines[-1].get('tEnd') or lines[-1].get('t')) + '）' if lines else ''))
+    if meta.get('event'):
+        L.append(f"- 分類：{' › '.join(x for x in (meta.get('event'), meta.get('group')) if x)}")
+    who = s.get('participants') or s.get('speaker')
+    if who:
+        L.append(f"- 参加者：{who}")
+    L.append(f"- 記録ID：{data.get('id', '')}")
+    return L
+
+
+def digest_markdown(data):
+    """要約（A4 1 枚）．assets/store.js の digestMarkdown と同じ並び"""
+    g = (data.get('minutes') or {}).get('digest') or {}
+    L = _meeting_head(data, '要約')
+    if g.get('overview'):
+        L += ['', '## 概要', '', g['overview']]
+    if g.get('topics'):
+        L += ['', '## 議題ごとの要点', '']
+        for t in g['topics']:
+            L += [f"- **{t.get('h', '')}**：{t.get('s', '')}"]
+    if g.get('decisions'):
+        L += ['', '## 決定事項', ''] + [f'- {p}' for p in g['decisions']]
+    if g.get('actions'):
+        L += ['', '## 宿題（担当・期限）', '', '| 担当 | 内容 | 期限 |', '|---|---|---|'] + \
+             [f"| {a.get('who', '')} | {a.get('what', '')} | {a.get('due', '')} |" for a in g['actions']]
+    if g.get('open'):
+        L += ['', '## 未決事項・持ち越し', ''] + [f'- {p}' for p in g['open']]
+    if g.get('next'):
+        L += ['', '## 次回・今後', '', g['next']]
+    return '\n'.join(L) + '\n'
+
+
+def detail_markdown(data):
+    """議事録（話し合いの書き下し）"""
+    L = _meeting_head(data, '議事録')
+    for x in (data.get('minutes') or {}).get('detail') or []:
+        L += ['', f"## {x.get('h', '')}（{x.get('t', '')}〜）", '', x.get('body', '')]
+    return '\n'.join(L) + '\n'
+
+
+def transcript_markdown(data):
+    """全文（音声認識の結果すべて）"""
+    L = _meeting_head(data, '全文') + ['']
+    for l in data.get('lines') or []:
+        L.append(f"**[{fmt_ms(l.get('t'))}]** {l.get('ja') or l.get('en', '')}")
+        if l.get('ja'):
+            L.append(f"> {l.get('en', '')}")
+        L.append('')
+    return '\n'.join(L)
+
+
 def to_markdown(data):
     if data.get('purpose') == 'meeting':
         return minutes_markdown(data)
@@ -428,7 +634,13 @@ def write_session(sid, data):
         for p in related_files(sid):
             p.unlink()
         (d / f'{sid}.json').write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding='utf-8')
-        (d / (f'{sid}_{title}.md' if title else f'{sid}.md')).write_text(to_markdown(data), encoding='utf-8')
+        base = f'{sid}_{title}' if title else sid
+        if data.get('purpose') == 'meeting' and (data.get('minutes') or {}).get('digest'):
+            (d / f'{base}_1要約.md').write_text(digest_markdown(data), encoding='utf-8')
+            (d / f'{base}_2議事録.md').write_text(detail_markdown(data), encoding='utf-8')
+            (d / f'{base}_3全文.md').write_text(transcript_markdown(data), encoding='utf-8')
+        else:
+            (d / f'{base}.md').write_text(to_markdown(data), encoding='utf-8')
         return meta
 
 
@@ -573,6 +785,9 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             sid = (qs.get('id') or [''])[0]
             d = load_session(sid) if sid_ok(sid) else None
             return self._send(200 if d else 404, {'ok': bool(d), 'data': d})
+        if path == '/api/minutes':
+            j = _jobs.get((qs.get('id') or [''])[0])
+            return self._send(200, dict(ok=True, **(j or {'state': 'none'})))
         if path == '/api/search':
             return self._send(200, {'ok': True, 'items': search_sessions((qs.get('q') or [''])[0])})
         return self._send(404, {'error': 'not found'})
@@ -600,6 +815,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 return self._send(200, {'ok': False, 'error': str(e)})
             finally:
                 _lock.release()
+        if u == '/api/minutes':
+            return self._send(200, start_minutes(req))
         if u == '/api/save':
             sid = str(req.get('id', ''))
             data = req.get('data')

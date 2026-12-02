@@ -1,6 +1,6 @@
 /* 自動生成（tools/stamp_version.sh）．手で書き換えない．バージョン＝最後に変更をコミットした日時（日本時間） */
 (() => {
-  const V = '2026.11.17 16:17';
+  const V = '2026.12.02 14:29';
   window.DTYS_VERSION = V;
   const fill = () => {
     document.querySelectorAll('[data-version]').forEach((e) => { e.textContent = V; });
